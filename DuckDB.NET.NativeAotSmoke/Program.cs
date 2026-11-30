@@ -68,6 +68,13 @@ Check("GetValue MAP(VARCHAR, DECIMAL[])", () => Read("SELECT MAP {'k': [1.5, 2.5
 Check("GetValue MAP(VARCHAR, INTEGER)[]", () => Read("SELECT [MAP {'a': 1}]", r => r.GetValue(0)) is List<Dictionary<string, int>> l && l[0]["a"] == 1);
 
 Check("GetFieldValue<int?> scalar", () => Read("SELECT 42", r => r.GetFieldValue<int?>(0)) == 42);
+Check("GetFieldValue<long?> from HUGEINT", () => Read("SELECT 5::HUGEINT", r => r.GetFieldValue<long?>(0)) == 5);
+Check("GetFieldValue<List<int?>> from HUGEINT[]", () => Read("SELECT [5::HUGEINT, NULL]", r => r.GetFieldValue<List<int?>>(0)).SequenceEqual([5, null]));
+Check("GetFieldValue<int[,]> reports an invalid cast", () =>
+{
+    try { Read("SELECT [1, 2]", r => r.GetFieldValue<int[,]>(0)); return false; }
+    catch (InvalidCastException) { return true; }
+});
 Check("List<int> parameter in a predicate", () =>
 {
     using var command = connection.CreateCommand();

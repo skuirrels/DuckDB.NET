@@ -101,10 +101,12 @@ internal sealed class MapVectorDataReader : VectorDataReaderBase
         {
             return Activator.CreateInstance(targetType);
         }
-        catch (MissingMethodException exception) when (!RuntimeFeature.IsDynamicCodeSupported)
+        catch (MissingMethodException exception) when (!RuntimeFeature.IsDynamicCodeSupported && !targetType.IsAbstract)
         {
             throw new NotSupportedException(
-                $"Reading a MAP as '{targetType}' is not supported under NativeAOT. Use a Dictionary keyed by string, int or long, or one whose key and value are both reference types.",
+                $"Reading a MAP as '{targetType}' is not supported under NativeAOT. Use a Dictionary whose key and value are both reference types, " +
+                "or one keyed by string, int or long whose value is a reference type or a scalar type the reader returns by default. " +
+                "Provider-specific value types such as DuckDBTimestamp are not supported.",
                 exception);
         }
     }

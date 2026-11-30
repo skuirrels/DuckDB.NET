@@ -211,7 +211,7 @@ internal class VectorDataReaderBase : IDisposable, IDuckDBDataReader
                 ? null!
                 : RuntimeFeature.IsDynamicCodeSupported
                     ? Compile()
-                    : ReadBoxed;
+                    : CreateKnownReader() ?? ReadBoxed;
             IsReferenceType = allowsNullValue && !IsNullableValueType;
         }
 
@@ -219,8 +219,31 @@ internal class VectorDataReaderBase : IDisposable, IDuckDBDataReader
         public static readonly bool IsReferenceType;
         public static readonly Func<VectorDataReaderBase, ulong, T> Read;
 
-        // NativeAOT cannot compile expression trees or instantiate GetValidValue<TUnderlying>
-        // at run time, so it reads through the non-generic path and unboxes into T.
+        // NativeAOT cannot compile expression trees or instantiate GetValidValue<TUnderlying> at
+        // run time. Integral types get closed typed readers, because the numeric reader converts
+        // HUGEINT, UHUGEINT and VARINT to them only on the typed path. Other types read through
+        // the non-generic path and unbox into T, which gives the same value.
+        private static Func<VectorDataReaderBase, ulong, T>? CreateKnownReader()
+        {
+            var type = underlyingType!;
+
+            if (type == typeof(int)) return Typed<int>();
+            if (type == typeof(long)) return Typed<long>();
+            if (type == typeof(short)) return Typed<short>();
+            if (type == typeof(sbyte)) return Typed<sbyte>();
+            if (type == typeof(byte)) return Typed<byte>();
+            if (type == typeof(ushort)) return Typed<ushort>();
+            if (type == typeof(uint)) return Typed<uint>();
+            if (type == typeof(ulong)) return Typed<ulong>();
+            if (type == typeof(BigInteger)) return Typed<BigInteger>();
+
+            return null;
+
+            static Func<VectorDataReaderBase, ulong, T> Typed<TUnderlying>() where TUnderlying : struct =>
+                (Func<VectorDataReaderBase, ulong, T>)(object)new Func<VectorDataReaderBase, ulong, TUnderlying?>(
+                    static (reader, offset) => reader.IsValid(offset) ? reader.GetValidValue<TUnderlying>(offset) : null);
+        }
+
         private static T ReadBoxed(VectorDataReaderBase reader, ulong offset) =>
             reader.IsValid(offset) ? (T)reader.GetValue(offset, underlyingType!) : default!;
 

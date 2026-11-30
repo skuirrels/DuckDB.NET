@@ -301,6 +301,16 @@ public class DuckDBDataReaderListTests(DuckDBDatabaseFixture db) : DuckDBTestBas
     }
 
     [Fact]
+    public void ReadListAsMultiDimensionalArrayThrows()
+    {
+        Command.CommandText = "SELECT [1, 2];";
+        using var reader = Command.ExecuteReader();
+        reader.Read();
+
+        reader.Invoking(current => current.GetFieldValue<int[,]>(0)).Should().Throw<InvalidCastException>();
+    }
+
+    [Fact]
     public void ReadFixedSizeArrayAsArray()
     {
         Command.CommandText = "SELECT [1.5, 2.5, NULL]::DOUBLE[3];";

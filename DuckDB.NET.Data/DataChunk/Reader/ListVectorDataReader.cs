@@ -60,6 +60,11 @@ internal sealed class ListVectorDataReader : VectorDataReaderBase
 
         if (returnType.IsArray)
         {
+            if (returnType.GetArrayRank() != 1)
+            {
+                throw new InvalidCastException($"Cannot read LIST column {ColumnName} into multi-dimensional array type '{returnType}'.");
+            }
+
             var elementType = returnType.GetElementType()!;
             var allowArrayNulls = elementType.AllowsNullValue(out _, out var nullableArrayType);
 
@@ -165,7 +170,7 @@ internal sealed class ListVectorDataReader : VectorDataReaderBase
         {
             instance = Activator.CreateInstance(returnType);
         }
-        catch (MissingMethodException exception) when (!RuntimeFeature.IsDynamicCodeSupported)
+        catch (MissingMethodException exception) when (!RuntimeFeature.IsDynamicCodeSupported && !returnType.IsAbstract)
         {
             throw new NotSupportedException(
                 $"Reading a LIST as '{returnType}' is not supported under NativeAOT. Read it as an array, such as an enum array, or as a List of a scalar type the reader supports.",
