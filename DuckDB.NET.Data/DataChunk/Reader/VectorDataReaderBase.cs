@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -206,7 +207,11 @@ internal class VectorDataReaderBase : IDisposable, IDuckDBDataReader
 
             var allowsNullValue = type.AllowsNullValue(out IsNullableValueType, out underlyingType);
 
-            Read = IsNullableValueType ? Compile() : null!;
+            Read = !IsNullableValueType
+                ? null!
+                : RuntimeFeature.IsDynamicCodeSupported
+                    ? Compile()
+                    : CreateKnownReader() ?? ReadBoxed;
             IsReferenceType = allowsNullValue && !IsNullableValueType;
         }
 
@@ -214,11 +219,41 @@ internal class VectorDataReaderBase : IDisposable, IDuckDBDataReader
         public static readonly bool IsReferenceType;
         public static readonly Func<VectorDataReaderBase, ulong, T> Read;
 
+        // NativeAOT cannot compile expression trees or instantiate GetValidValue<TUnderlying> at
+        // run time. Integral types get closed typed readers, because the numeric reader converts
+        // HUGEINT, UHUGEINT and VARINT to them only on the typed path. Other types read through
+        // the non-generic path and unbox into T, which gives the same value.
+        private static Func<VectorDataReaderBase, ulong, T>? CreateKnownReader()
+        {
+            var type = underlyingType!;
+
+            if (type == typeof(int)) return Typed<int>();
+            if (type == typeof(long)) return Typed<long>();
+            if (type == typeof(short)) return Typed<short>();
+            if (type == typeof(sbyte)) return Typed<sbyte>();
+            if (type == typeof(byte)) return Typed<byte>();
+            if (type == typeof(ushort)) return Typed<ushort>();
+            if (type == typeof(uint)) return Typed<uint>();
+            if (type == typeof(ulong)) return Typed<ulong>();
+            if (type == typeof(BigInteger)) return Typed<BigInteger>();
+
+            return null;
+
+            static Func<VectorDataReaderBase, ulong, T> Typed<TUnderlying>() where TUnderlying : struct =>
+                (Func<VectorDataReaderBase, ulong, T>)(object)new Func<VectorDataReaderBase, ulong, TUnderlying?>(
+                    static (reader, offset) => reader.IsValid(offset) ? reader.GetValidValue<TUnderlying>(offset) : null);
+        }
+
+        private static T ReadBoxed(VectorDataReaderBase reader, ulong offset) =>
+            reader.IsValid(offset) ? (T)reader.GetValue(offset, underlyingType!) : default!;
+
         // For T = int?, builds a delegate equivalent to:
         //   (VectorDataReaderBase reader, ulong offset) =>
         //       reader.IsValid(offset)
         //           ? (int?)reader.GetValidValue<int>(offset)
         //           : default(int?)
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only called when dynamic code is supported.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "GetValidValue has no trimming requirements on its type argument.")]
         private static Func<VectorDataReaderBase, ulong, T> Compile()
         {
             if (underlyingType is null) return null!;

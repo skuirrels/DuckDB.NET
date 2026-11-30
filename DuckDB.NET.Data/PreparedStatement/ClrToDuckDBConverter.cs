@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
@@ -609,23 +610,30 @@ internal static class ClrToDuckDBConverter
             return true;
         }
 
-        if (item is IDictionary dictionary)
+        if (item is IDictionary)
         {
-            entries = new MapEntry[dictionary.Count];
-
-            var index = 0;
-            var enumerator = dictionary.GetEnumerator();
-            while (enumerator.MoveNext())
-            {
-                if (index == entries.Length) ThrowCountMismatch();
-                entries[index++] = new MapEntry(enumerator.Key, enumerator.Value);
-            }
-
-            if (index != entries.Length) ThrowCountMismatch();
+            entries = GetNonGenericDictionaryEntries(item);
             return true;
         }
 
         return false;
+    }
+
+    private static MapEntry[] GetNonGenericDictionaryEntries(object item)
+    {
+        var dictionary = (IDictionary)item;
+        var entries = new MapEntry[dictionary.Count];
+
+        var index = 0;
+        var enumerator = dictionary.GetEnumerator();
+        while (enumerator.MoveNext())
+        {
+            if (index == entries.Length) ThrowCountMismatch();
+            entries[index++] = new MapEntry(enumerator.Key, enumerator.Value);
+        }
+
+        if (index != entries.Length) ThrowCountMismatch();
+        return entries;
     }
 
     private static bool TryGetGenericMapEntries(object item, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out MapEntry[]? entries)
@@ -638,12 +646,30 @@ internal static class ClrToDuckDBConverter
 
         var reader = MapEntryReaders.GetValue(item.GetType(), static type =>
             type.TryGetDictionaryTypes(out var keyType, out var valueType)
-                ? DictionaryEntriesMethod.MakeGenericMethod(keyType, valueType).CreateDelegate<Func<object, MapEntry[]>>()
+                ? CreateDictionaryEntriesReader(type, keyType, valueType)
                 : null);
 
         entries = reader?.Invoke(item);
         return entries is not null;
     }
+
+    private static Func<object, MapEntry[]> CreateDictionaryEntriesReader(Type dictionaryType, Type keyType, Type valueType)
+    {
+        // NativeAOT cannot instantiate GetDictionaryEntries<TKey, TValue> for value-type arguments
+        // at run time. Generic dictionaries normally implement IDictionary as well, so read them
+        // through it instead.
+        if (!RuntimeFeature.IsDynamicCodeSupported && typeof(IDictionary).IsAssignableFrom(dictionaryType))
+        {
+            return GetNonGenericDictionaryEntries;
+        }
+
+        return CreateGenericDictionaryEntriesReader(keyType, valueType);
+    }
+
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Under NativeAOT this is reached only for read-only dictionaries that do not implement IDictionary; reference-type arguments share canonical code.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "GetDictionaryEntries has no trimming requirements on its type arguments.")]
+    private static Func<object, MapEntry[]> CreateGenericDictionaryEntriesReader(Type keyType, Type valueType) =>
+        DictionaryEntriesMethod.MakeGenericMethod(keyType, valueType).CreateDelegate<Func<object, MapEntry[]>>();
 
     private static MapEntry[] GetDictionaryEntries<TKey, TValue>(object item)
     {

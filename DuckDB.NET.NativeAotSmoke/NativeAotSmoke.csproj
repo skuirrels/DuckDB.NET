@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Publishes a NativeAOT console app that reads and writes LIST and MAP values through the driver.
+    Run it with scripts/run-nativeaot-smoke.sh. It is not part of the solution because it needs a
+    runtime identifier and a NativeAOT publish to be meaningful.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks></TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The native library is copied per runtime identifier, so `dotnet run` needs one too. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DuckDB.NET.Data\Data.csproj" />
+  </ItemGroup>
+
+  <Target Name="DownloadSmokeNativeLibs" BeforeTargets="GenerateAdditionalSources">
+    <MSBuild Projects="..\DuckDB.NET.Bindings\Bindings.csproj" Targets="DownloadNativeLibs" Properties="BuildType=Full;" />
+  </Target>
+
+  <PropertyGroup>
+    <SmokeNativeFolder Condition="$(RuntimeIdentifier.StartsWith('osx'))">osx</SmokeNativeFolder>
+    <SmokeNativeFolder Condition="'$(SmokeNativeFolder)' == ''">$(RuntimeIdentifier)</SmokeNativeFolder>
+  </PropertyGroup>
+
+  <Target Name="CopySmokeNativeLib" BeforeTargets="AssignTargetPaths" DependsOnTargets="DownloadSmokeNativeLibs" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <None Include="..\DuckDB.NET.Bindings\obj\runtimes\$(SmokeNativeFolder)\native\*.dll;..\DuckDB.NET.Bindings\obj\runtimes\$(SmokeNativeFolder)\native\*.so;..\DuckDB.NET.Bindings\obj\runtimes\$(SmokeNativeFolder)\native\*.dylib">
+        <Visible>false</Visible>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </None>
+    </ItemGroup>
+  </Target>
+
+</Project>
