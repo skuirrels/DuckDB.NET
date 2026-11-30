@@ -283,6 +283,48 @@ public class DuckDBDataReaderListTests(DuckDBDatabaseFixture db) : DuckDBTestBas
         type.Should().Be(typeof(List<float>));
     }
 
+    [Fact]
+    public void ReadListAsArray()
+    {
+        Command.CommandText = "SELECT [1, 2, 3], [1::BIGINT, NULL, 3::BIGINT], ['11111111-2222-3333-4444-555555555555'::UUID], ['a', NULL], [[1, 2], [3]];";
+        using var reader = Command.ExecuteReader();
+        reader.Read();
+
+        reader.GetFieldValue<int[]>(0).Should().Equal(1, 2, 3);
+        reader.GetFieldValue<long[]>(0).Should().Equal(1L, 2L, 3L);
+        reader.GetFieldValue<long?[]>(1).Should().Equal(1L, null, 3L);
+        reader.Invoking(current => current.GetFieldValue<long[]>(1)).Should().Throw<InvalidCastException>();
+        reader.GetFieldValue<Guid[]>(2).Should().Equal(Guid.Parse("11111111-2222-3333-4444-555555555555"));
+        reader.GetFieldValue<string?[]>(3).Should().Equal("a", null);
+        reader.GetFieldValue<int[][]>(4).Should().BeEquivalentTo(new[] { new[] { 1, 2 }, new[] { 3 } }, options => options.WithStrictOrdering());
+        reader.GetFieldValue<List<int[]>>(4).Should().BeEquivalentTo(new List<int[]> { new[] { 1, 2 }, new[] { 3 } }, options => options.WithStrictOrdering());
+    }
+
+    [Fact]
+    public void ReadFixedSizeArrayAsArray()
+    {
+        Command.CommandText = "SELECT [1.5, 2.5, NULL]::DOUBLE[3];";
+        using var reader = Command.ExecuteReader();
+        reader.Read();
+
+        reader.GetFieldValue<double?[]>(0).Should().Equal(1.5, 2.5, null);
+        reader.Invoking(current => current.GetFieldValue<double[]>(0)).Should().Throw<InvalidCastException>();
+    }
+
+    [Fact]
+    public void ReadEnumListAsArray()
+    {
+        Command.CommandText = "CREATE TYPE array_mood AS ENUM ('sad', 'ok', 'happy');";
+        Command.ExecuteNonQuery();
+
+        Command.CommandText = "SELECT ['happy', 'sad']::array_mood[], ['ok', NULL]::array_mood[];";
+        using var reader = Command.ExecuteReader();
+        reader.Read();
+
+        reader.GetFieldValue<DuckDBDataReaderEnumTests.Mood[]>(0).Should().Equal(DuckDBDataReaderEnumTests.Mood.Happy, DuckDBDataReaderEnumTests.Mood.Sad);
+        reader.GetFieldValue<DuckDBDataReaderEnumTests.Mood?[]>(1).Should().Equal(DuckDBDataReaderEnumTests.Mood.Ok, null);
+    }
+
     class Person
     {
         public List<int> Ids { get; set; }

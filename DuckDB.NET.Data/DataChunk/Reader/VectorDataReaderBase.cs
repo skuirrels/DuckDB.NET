@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -206,7 +207,11 @@ internal class VectorDataReaderBase : IDisposable, IDuckDBDataReader
 
             var allowsNullValue = type.AllowsNullValue(out IsNullableValueType, out underlyingType);
 
-            Read = IsNullableValueType ? Compile() : null!;
+            Read = !IsNullableValueType
+                ? null!
+                : RuntimeFeature.IsDynamicCodeSupported
+                    ? Compile()
+                    : ReadBoxed;
             IsReferenceType = allowsNullValue && !IsNullableValueType;
         }
 
@@ -214,11 +219,18 @@ internal class VectorDataReaderBase : IDisposable, IDuckDBDataReader
         public static readonly bool IsReferenceType;
         public static readonly Func<VectorDataReaderBase, ulong, T> Read;
 
+        // NativeAOT cannot compile expression trees or instantiate GetValidValue<TUnderlying>
+        // at run time, so it reads through the non-generic path and unboxes into T.
+        private static T ReadBoxed(VectorDataReaderBase reader, ulong offset) =>
+            reader.IsValid(offset) ? (T)reader.GetValue(offset, underlyingType!) : default!;
+
         // For T = int?, builds a delegate equivalent to:
         //   (VectorDataReaderBase reader, ulong offset) =>
         //       reader.IsValid(offset)
         //           ? (int?)reader.GetValidValue<int>(offset)
         //           : default(int?)
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only called when dynamic code is supported.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "GetValidValue has no trimming requirements on its type argument.")]
         private static Func<VectorDataReaderBase, ulong, T> Compile()
         {
             if (underlyingType is null) return null!;
