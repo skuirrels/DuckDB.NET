@@ -143,19 +143,19 @@ public class DuckDBDataReaderWideDecimalTests(DuckDBDatabaseFixture db) : DuckDB
             if (i % 97 == 0)
             {
                 expected.Add(null);
-                literals.Append("(NULL)");
+                literals.Append('(').Append(i).Append(", NULL)");
                 continue;
             }
 
             var unscaled = RandomUnscaled(random, maxDigits);
             expected.Add(unscaled);
-            literals.Append("('").Append(FormatUnscaled(unscaled, scale)).Append("')");
+            literals.Append('(').Append(i).Append(", '").Append(FormatUnscaled(unscaled, scale)).Append("')");
         }
 
         var table = $"wide_decimal_{precision}_{scale}";
         Command.CommandText = $"CREATE OR REPLACE TABLE {table} (id INTEGER, value DECIMAL({precision}, {scale}))";
         Command.ExecuteNonQuery();
-        Command.CommandText = $"INSERT INTO {table} SELECT row_number() OVER () - 1, v::DECIMAL({precision}, {scale}) FROM (VALUES {literals}) t(v)";
+        Command.CommandText = $"INSERT INTO {table} SELECT id, v::DECIMAL({precision}, {scale}) FROM (VALUES {literals}) t(id, v)";
         Command.ExecuteNonQuery();
 
         Command.CommandText = $"SELECT value FROM {table} ORDER BY id";

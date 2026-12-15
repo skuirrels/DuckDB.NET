@@ -69,7 +69,7 @@ internal sealed class DecimalVectorDataReader : VectorDataReaderBase
                 }
             case DuckDBType.HugeInt:
                 return GetWideDecimal(offset);
-            default: throw new DuckDBException($"Invalid type {DuckDBType} ({(int)DuckDBType}) for column {ColumnName}");
+            default: throw new DuckDBException($"Invalid storage type {decimalType} ({(int)decimalType}) for decimal column {ColumnName}");
         }
     }
 

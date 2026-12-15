@@ -32,9 +32,14 @@ Version 1.5.8 makes reading a `DECIMAL` of more than 18 digits, such as
 allocation per value. Such a value now keeps the scale of its column, as a
 `DECIMAL` of 18 digits or fewer already did: `1.5` in a `DECIMAL(28,12)` column
 reads as `1.500000000000` rather than `1.5`. The values are numerically equal,
-but the text from `ToString()` now shows the trailing zeros. A value beyond the
-range of `System.Decimal` still throws `OverflowException`, now with a message
-that names the column.
+but the text from `ToString()` now shows the trailing zeros. This applies when
+the digits fit the 96 bits of `System.Decimal` and the column's scale is 28 or
+less; a larger value, or a column with a scale above 28, is still rounded to
+what `System.Decimal` can hold, as before. A decimal that was read this way and
+is then bound as a parameter carries the column's scale, so its inferred
+`DECIMAL` type is wider than it was (`DECIMAL(13,12)` rather than `DECIMAL(2,1)`
+for that `1.5`). A value beyond the range of `System.Decimal` still throws
+`OverflowException`, now with a message that names the column.
 
 When equivalent upstream changes are released, move back to the official
 `DuckDB.NET.Data.Full` package.
