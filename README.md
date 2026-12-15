@@ -13,7 +13,7 @@ the corresponding upstream pull requests are reviewed and released.
 ## Usage
 
 ```sh
-dotnet add package Skuirrels.DuckDB.NET.Data.Full --version 1.5.7
+dotnet add package Skuirrels.DuckDB.NET.Data.Full --version 1.5.8
 ```
 
 The fork packages retain the official `DuckDB.NET.Data` namespaces and assembly

@@ -25,6 +25,7 @@ var benchmarkTypes = new List<Type>
     typeof(ListAppenderBenchmark),
     typeof(ListMaterializationBenchmark),
     typeof(MappedAppenderBenchmark),
+    typeof(WideDecimalReaderBenchmark),
 #endif
     typeof(PreparedCommandBenchmark),
     typeof(PreparedCommandSetupBenchmark),
