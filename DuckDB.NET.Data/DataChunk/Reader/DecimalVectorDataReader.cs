@@ -1,10 +1,11 @@
+using System.Runtime.CompilerServices;
+
 namespace DuckDB.NET.Data.DataChunk.Reader;
 
 internal sealed class DecimalVectorDataReader : VectorDataReaderBase
 {
-    private readonly BigInteger bigIntRemainderShift;
+    private readonly Int128 remainderShift;
     private readonly DuckDBType decimalType;
-    private readonly NumericVectorDataReader numericVectorDataReader;
 
     internal unsafe DecimalVectorDataReader(IntPtr vector, void* dataPointer, ulong* validityMaskPointer, DuckDBType columnType, string columnName) : base(dataPointer, validityMaskPointer, columnType, columnName)
     {
@@ -17,10 +18,8 @@ internal sealed class DecimalVectorDataReader : VectorDataReaderBase
         if (Scale > DecimalExtensions.MaxDecimalScale)
         {
             // Scale > 28: precompute the shift divisor for truncating the remainder to decimal range.
-            bigIntRemainderShift = DecimalExtensions.BigIntPowersOfTen[Scale - DecimalExtensions.MaxDecimalScale];
+            remainderShift = DecimalExtensions.Int128PowersOfTen[Scale - DecimalExtensions.MaxDecimalScale];
         }
-
-        numericVectorDataReader = new NumericVectorDataReader(dataPointer, validityMaskPointer, columnType, columnName);
     }
 
     internal byte Scale { get; }
@@ -69,38 +68,60 @@ internal sealed class DecimalVectorDataReader : VectorDataReaderBase
                     return new decimal((int)abs, (int)(abs >> 32), 0, raw < 0, Scale);
                 }
             case DuckDBType.HugeInt:
-                {
-                    var hugeInt = numericVectorDataReader.GetBigInteger(offset, false);
-
-                    var result = (decimal)BigInteger.DivRem(hugeInt, DecimalExtensions.BigIntPowersOfTen[Scale], out var remainder);
-
-                    if (Scale <= DecimalExtensions.MaxDecimalScale)
-                    {
-                        result += decimal.Divide((decimal)remainder, DecimalExtensions.PowersOfTen[Scale]);
-                    }
-                    else
-                    {
-                        // Scale > 28: remainder can exceed decimal range.
-                        // Shift it down to fit, losing digits beyond decimal's 28-29 digit precision.
-                        var shiftedRemainder = remainder / bigIntRemainderShift;
-                        result += (decimal)shiftedRemainder / DecimalExtensions.PowersOfTen[DecimalExtensions.MaxDecimalScale];
-                    }
-
-                    return result;
-                }
+                return GetWideDecimal(offset);
             default: throw new DuckDBException($"Invalid type {DuckDBType} ({(int)DuckDBType}) for column {ColumnName}");
         }
     }
 
-    internal override void Reset(IntPtr vector)
+    // A DECIMAL of more than 18 digits, which DuckDB stores as a HUGEINT. A method of its own, so that GetDecimal keeps
+    // the small frame of the three smaller sizes. A value that fits the 96 bits of a decimal, with a scale a decimal
+    // can hold, is built like them: from its digits and the scale, with no division, so it keeps the scale of the
+    // column (1.500000000000 from a DECIMAL(28,12), 1.5 before 1.5.8).
+    private decimal GetWideDecimal(ulong offset)
     {
-        base.Reset(vector);
-        numericVectorDataReader.Reset(vector);
+        var raw = ToInt128(GetFieldData<DuckDBHugeInt>(offset));
+        var abs = (UInt128)Int128.Abs(raw);
+
+        if (abs >> 96 == 0 && Scale <= DecimalExtensions.MaxDecimalScale)
+        {
+            return new decimal((int)(uint)abs, (int)(uint)(abs >> 32), (int)(uint)(abs >> 64), raw < 0, Scale);
+        }
+
+        return DivideWideDecimal(raw);
     }
 
-    public override void Dispose()
+    // A value beyond the 96 bits of a decimal, or a scale above 28. Not inlined: the division and the try block need a
+    // large stack frame, which would otherwise be set up and cleared for every wide value.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private decimal DivideWideDecimal(Int128 raw)
     {
-        numericVectorDataReader.Dispose();
-        base.Dispose();
+        // Dividing an Int128 allocates nothing; a BigInteger allocates for the value, the quotient and the remainder.
+        var (quotient, remainder) = Int128.DivRem(raw, DecimalExtensions.Int128PowersOfTen[Scale]);
+
+        try
+        {
+            var result = (decimal)quotient;
+
+            if (Scale <= DecimalExtensions.MaxDecimalScale)
+            {
+                result += decimal.Divide((decimal)remainder, DecimalExtensions.PowersOfTen[Scale]);
+            }
+            else
+            {
+                // Scale > 28: remainder can exceed decimal range.
+                // Shift it down to fit, losing digits beyond decimal's 28-29 digit precision.
+                var shiftedRemainder = remainder / remainderShift;
+                result += (decimal)shiftedRemainder / DecimalExtensions.PowersOfTen[DecimalExtensions.MaxDecimalScale];
+            }
+
+            return result;
+        }
+        catch (OverflowException exception)
+        {
+            throw new OverflowException($"Value in column {ColumnName} exceeds the range of System.Decimal. Cast it to VARCHAR or DOUBLE in the query to read it.", exception);
+        }
     }
+
+    // A HUGEINT is a 128-bit integer, which is what Int128 is: the two halves are its two halves.
+    private static Int128 ToInt128(DuckDBHugeInt value) => new((ulong)value.Upper, value.Lower);
 }
